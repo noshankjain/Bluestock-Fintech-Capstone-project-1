@@ -1,0 +1,23 @@
+DAY 1 DATA QUALITY & AMFI VALIDATION SUMMARY
+==================================================
+02_nav_history.csv: PASS | unique=40 | missing_from_table=[] | extra_in_table=[]
+07_scheme_performance.csv: PASS | unique=40 | missing_from_table=[] | extra_in_table=[]
+08_investor_transactions.csv: PASS | unique=40 | missing_from_table=[] | extra_in_table=[]
+09_portfolio_holdings.csv: CHECK | unique=34 | missing_from_table=[100025, 101208, 118636, 119120, 120507, 120844] | extra_in_table=[]
+
+Schemes absent from 09_portfolio_holdings.csv (all Debt funds):
+  - 119120: SBI Magnum Gilt Fund - Regular Plan - Growth (Debt / Gilt)
+  - 100025: HDFC Short Term Debt Fund - Regular - Growth (Debt / Short Duration)
+  - 120507: ICICI Pru Liquid Fund - Regular - Growth (Debt / Liquid)
+  - 118636: Nippon India Gilt Securities Fund - Regular - Growth (Debt / Gilt)
+  - 120844: Kotak Liquid Fund - Regular - Growth (Debt / Liquid)
+  - 101208: ABSL Liquid Fund - Regular - Growth (Debt / Liquid)
+
+Key Anomalies Noted:
+1. Date columns across CSVs load as string (object) and must be parsed to datetime on Day 2.
+2. 04_monthly_sip_inflows.csv has 12 expected NaNs in yoy_growth_pct for 2022.
+3. 01_fund_master.csv uses both 'Index' and 'Index/ETF' for SEBI code EI01.
+4. 07_scheme_performance.csv uses 'category' and 'risk_grade' instead of 'sub_category' and 'risk_category'.
+5. 03_aum_by_fund_house.csv and 06_industry_folio_count.csv have non-uniform reporting intervals.
+6. 08_investor_transactions.csv has 2,632 transactions with KYC status 'Pending'.
+7. 02_nav_history.csv and 10_benchmark_indices.csv have 0 nulls, 0 duplicates, and matching 1,150 weekday dates.

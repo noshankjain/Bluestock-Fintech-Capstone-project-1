@@ -3,8 +3,8 @@ import sqlite3
 from pathlib import Path
 import pandas as pd
 
-BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "bluestock_mf.db"
+BASE_DIR = Path(__file__).resolve().parent.parent
+DB_PATH = BASE_DIR / "data" / "db" / "bluestock_mf.db"
 
 RISK_MAPPING = {
     "low": ["Low"],
@@ -15,6 +15,11 @@ RISK_MAPPING = {
 
 def recommend_funds(risk_appetite: str, top_n: int = 3, db_path: Path = DB_PATH) -> pd.DataFrame:
     """Return top N mutual funds ranked by Sharpe ratio for a given risk appetite."""
+    if not db_path.exists():
+        raise FileNotFoundError(
+            f"Database not found at {db_path}. Run 'python scripts/etl_pipeline.py' first."
+        )
+
     key = risk_appetite.strip().lower()
     if key not in RISK_MAPPING:
         raise ValueError("Invalid risk appetite. Choose from: Low, Moderate, High.")

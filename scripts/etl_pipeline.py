@@ -1,13 +1,16 @@
+import logging
 from pathlib import Path
 import numpy as np
 import pandas as pd
 from sqlalchemy import create_engine, event, text
 
+logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 RAW_DIR = BASE_DIR / "data" / "raw"
 PROCESSED_DIR = BASE_DIR / "data" / "processed"
 SCHEMA_PATH = BASE_DIR / "sql" / "schema.sql"
-DB_PATH = BASE_DIR / "bluestock_mf.db"
+DB_PATH = BASE_DIR / "data" / "db" / "bluestock_mf.db"
 
 
 def clean_fund_master(df: pd.DataFrame) -> pd.DataFrame:
@@ -15,8 +18,7 @@ def clean_fund_master(df: pd.DataFrame) -> pd.DataFrame:
     df["launch_date"] = pd.to_datetime(df["launch_date"]).dt.strftime("%Y-%m-%d")
     for col in ["fund_house", "scheme_name", "category", "sub_category", "plan", "risk_category"]:
         df[col] = df[col].astype(str).str.strip()
-    df = df.drop_duplicates(subset=["amfi_code"]).sort_values("amfi_code").reset_index(drop=True)
-    return df
+    return df.drop_duplicates(subset=["amfi_code"]).sort_values("amfi_code").reset_index(drop=True)
 
 
 def clean_nav_history(df: pd.DataFrame) -> pd.DataFrame:
@@ -149,7 +151,7 @@ def build_dim_date(start="2022-01-01", end="2026-05-31") -> pd.DataFrame:
         "year_month": dates.strftime("%Y-%m"),
         "day": dates.day,
         "day_of_week": dates.day_name(),
-        "is_weekend": dates.dayofweek.isin([5, 6]).astype(int),
+        "is_weekend": dates.day_of_week.isin([5, 6]).astype(int),
         "fiscal_year": np.where(
             dates.month >= 4,
             "FY" + (dates.year + 1).astype(str).str[-2:],
@@ -160,6 +162,7 @@ def build_dim_date(start="2022-01-01", end="2026-05-31") -> pd.DataFrame:
 
 def run_pipeline():
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
     cleaners = {
         "01_fund_master.csv": clean_fund_master,
@@ -175,15 +178,19 @@ def run_pipeline():
     }
 
     cleaned_dfs = {}
-    print("=== STEP 1: CLEANING & SAVING 10 PROCESSED CSVs ===")
+    logging.info("=== STEP 1: CLEANING & SAVING 10 PROCESSED CSVs ===")
     for filename, fn in cleaners.items():
-        raw_df = pd.read_csv(RAW_DIR / filename)
+        raw_path = RAW_DIR / filename
+        if not raw_path.exists():
+            raise FileNotFoundError(f"Missing raw input file: {raw_path}")
+        raw_df = pd.read_csv(raw_path)
         clean_df = fn(raw_df)
         clean_df.to_csv(PROCESSED_DIR / filename, index=False)
         cleaned_dfs[filename] = clean_df
-        print(f"  {filename:30s} | raw={len(raw_df):6d} -> processed={len(clean_df):6d}")
+        logging.info("  %-30s | raw=%6d -> processed=%6d", filename, len(raw_df), len(clean_df))
 
     dim_date = build_dim_date()
+    dim_date.to_csv(PROCESSED_DIR / "00_dim_date.csv", index=False)
 
     # Recreate SQLite database cleanly so reruns are idempotent
     if DB_PATH.exists():
@@ -197,48 +204,54 @@ def run_pipeline():
         cursor.execute("PRAGMA foreign_keys=ON;")
         cursor.close()
 
-    # Apply schema.sql using raw DBAPI executescript
-    schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
-    raw_conn = engine.raw_connection()
     try:
-        raw_conn.executescript(schema_sql)
-        raw_conn.commit()
-    finally:
-        raw_conn.close()
+        schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
+        raw_conn = engine.raw_connection()
+        try:
+            raw_conn.executescript(schema_sql)
+            raw_conn.commit()
+        finally:
+            raw_conn.close()
 
-    # Load dimensions first, then facts (order matters for FK constraints)
-    load_order = [
-        ("dim_fund", cleaned_dfs["01_fund_master.csv"]),
-        ("dim_date", dim_date),
-        ("fact_nav", cleaned_dfs["02_nav_history.csv"]),
-        ("fact_transactions", cleaned_dfs["08_investor_transactions.csv"]),
-        ("fact_performance", cleaned_dfs["07_scheme_performance.csv"]),
-        ("fact_aum", cleaned_dfs["03_aum_by_fund_house.csv"]),
-        ("fact_sip", cleaned_dfs["04_monthly_sip_inflows.csv"]),
-        ("fact_category_inflows", cleaned_dfs["05_category_inflows.csv"]),
-        ("fact_folio_count", cleaned_dfs["06_industry_folio_count.csv"]),
-        ("fact_portfolio_holdings", cleaned_dfs["09_portfolio_holdings.csv"]),
-        ("fact_benchmark_indices", cleaned_dfs["10_benchmark_indices.csv"]),
-    ]
+        # Load dimensions first, then facts (order matters for FK constraints)
+        load_order = [
+            ("dim_fund", cleaned_dfs["01_fund_master.csv"]),
+            ("dim_date", dim_date),
+            ("fact_nav", cleaned_dfs["02_nav_history.csv"]),
+            ("fact_transactions", cleaned_dfs["08_investor_transactions.csv"]),
+            ("fact_performance", cleaned_dfs["07_scheme_performance.csv"]),
+            ("fact_aum", cleaned_dfs["03_aum_by_fund_house.csv"]),
+            ("fact_sip", cleaned_dfs["04_monthly_sip_inflows.csv"]),
+            ("fact_category_inflows", cleaned_dfs["05_category_inflows.csv"]),
+            ("fact_folio_count", cleaned_dfs["06_industry_folio_count.csv"]),
+            ("fact_portfolio_holdings", cleaned_dfs["09_portfolio_holdings.csv"]),
+            ("fact_benchmark_indices", cleaned_dfs["10_benchmark_indices.csv"]),
+        ]
 
-    print("\n=== STEP 2: LOADING INTO SQLITE (bluestock_mf.db) ===")
-    for table_name, df in load_order:
-        df.to_sql(table_name, con=engine, if_exists="append", index=False)
-
-    print("\n=== STEP 3: ROW COUNT & FOREIGN KEY VERIFICATION ===")
-    with engine.connect() as conn:
-        fk_violations = conn.execute(text("PRAGMA foreign_key_check;")).fetchall()
-        assert len(fk_violations) == 0, f"Foreign key violations found: {fk_violations}"
-        print("  Foreign Key Check: PASS (0 violations)")
-
+        logging.info("=== STEP 2: LOADING INTO SQLITE (%s) ===", DB_PATH)
         for table_name, df in load_order:
-            db_count = conn.execute(text(f"SELECT COUNT(*) FROM {table_name}")).scalar()
-            status = "MATCH" if db_count == len(df) else "MISMATCH"
-            print(f"  {table_name:25s} | source={len(df):6d} | db={db_count:6d} | {status}")
-            assert db_count == len(df), f"Row count mismatch in {table_name}!"
+            df.to_sql(table_name, con=engine, if_exists="append", index=False)
 
-    print(f"\nDatabase ready at: {DB_PATH}")
+        logging.info("=== STEP 3: ROW COUNT & FOREIGN KEY VERIFICATION ===")
+        with engine.connect() as conn:
+            fk_violations = conn.execute(text("PRAGMA foreign_key_check;")).fetchall()
+            assert len(fk_violations) == 0, f"Foreign key violations found: {fk_violations}"
+            logging.info("  Foreign Key Check: PASS (0 violations)")
+
+            for table_name, df in load_order:
+                db_count = conn.execute(text(f"SELECT COUNT(*) FROM {table_name}")).scalar()
+                status = "MATCH" if db_count == len(df) else "MISMATCH"
+                logging.info("  %-25s | source=%6d | db=%6d | %s", table_name, len(df), db_count, status)
+                assert db_count == len(df), f"Row count mismatch in {table_name}!"
+    finally:
+        engine.dispose()
 
 
 if __name__ == "__main__":
-    run_pipeline()
+    try:
+        logging.info("Starting Bluestock Mutual Fund ETL pipeline...")
+        run_pipeline()
+        logging.info("ETL pipeline completed successfully. Database ready at: %s", DB_PATH)
+    except Exception as exc:
+        logging.exception("ETL pipeline failed: %s", exc)
+        raise

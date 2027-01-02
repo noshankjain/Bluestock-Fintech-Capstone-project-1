@@ -1,6 +1,6 @@
 # Bluestock Fintech — Indian Mutual Fund Analytics Platform
 
-An end-to-end **Mutual Fund Analytics Platform** built on publicly available Indian mutual fund data (**AMFI India**, **`mfapi.in` Live API**, and **NSE/BSE benchmarks**). The platform implements a complete data engineering and analytics lifecycle: automated ETL ingestion, a normalized SQLite star schema, exploratory data analysis, quantitative risk/return modeling, behavioral cohort & portfolio diagnostics, a risk-based fund recommender, and a 4-page interactive Power BI dashboard.
+An end-to-end **Mutual Fund Analytics Platform** built on publicly available Indian mutual fund data (**AMFI India**, **`mfapi.in` Live API**, and **NSE/BSE benchmarks**). The platform implements a complete data engineering and analytics lifecycle: automated ETL ingestion, a normalized SQLite star schema, exploratory data analysis, quantitative risk/return modeling, behavioral cohort & portfolio diagnostics, a risk-based fund recommender, a 4-page interactive Power BI dashboard, and automated executive reporting.
 
 ---
 
@@ -18,12 +18,31 @@ An end-to-end **Mutual Fund Analytics Platform** built on publicly available Ind
 
 ---
 
+## Dataset Descriptions
+
+All 10 raw CSV datasets reside in `data/raw/` (with full column-level definitions documented in `data_dictionary.md`) and are supplemented by live daily NAV snapshots fetched from the **`mfapi.in`** REST API (`data/raw/live_nav/`).
+
+| Dataset File | Raw Rows | Granularity | Description |
+| :--- | :---: | :--- | :--- |
+| `01_fund_master.csv` | 40 | Scheme | Master fund dimension: 6-digit AMFI code, fund house, category, sub-category, plan (Direct/Regular), TER, and risk category |
+| `02_nav_history.csv` | 46,000 | Scheme × Day | Trading-day NAV history (Jan 2022 – May 2026); expanded to 64,320 continuous calendar-day rows with `is_ffilled` flag during ETL |
+| `03_aum_by_fund_house.csv` | 90 | AMC × Snapshot | Top-10 AMC Assets Under Management (₹ Lakh Cr), market share %, and active scheme counts (2022–2025) |
+| `04_monthly_sip_inflows.csv` | 48 | Monthly | Industry monthly SIP inflows (₹ Cr), active SIP accounts (Cr), new SIP accounts (Lakh), SIP AUM (₹ Lakh Cr), and YoY growth % |
+| `05_category_inflows.csv` | 144 | Month × Category | FY25 monthly net inflows (₹ Cr) across 12 equity, debt, and hybrid mutual fund categories |
+| `06_industry_folio_count.csv` | 21 | Snapshot | Total, Equity, Debt, Hybrid, and Other industry folio counts (Cr) from Jan 2022 to Dec 2025 |
+| `07_scheme_performance.csv` | 40 | Scheme | Scheme-level 1Y/3Y/5Y returns, Sharpe, Sortino, Alpha, Beta, Std Dev, Max Drawdown, AUM (₹ Cr), TER %, risk grade, and Morningstar rating |
+| `08_investor_transactions.csv` | 32,778 | Transaction | Investor-level SIP, Lumpsum, and Redemption logs across 5,000 investors, 12 states, 24 cities, T30/B30 tiers, age groups, gender, and KYC status |
+| `09_portfolio_holdings.csv` | 322 | Scheme × Stock | Top equity stock and sector weight allocations (%) across all 34 equity schemes (6 debt/liquid schemes excluded) |
+| `10_benchmark_indices.csv` | 8,050 | Index × Day | Daily index closing levels across 7 benchmarks (`NIFTY50`, `NIFTY100`, `NIFTY_MIDCAP150`, `BSE_SMALLCAP`, `NIFTY500`, `CRISIL_LIQUID`, `CRISIL_GILT`) |
+
+---
+
 ## Architecture & Tech Stack
 
 ```text
 [10 AMFI/Capstone CSVs + mfapi.in REST API]
                     │
-                    ▼  (scripts/live_nav_fetch.py & scripts/etl_pipeline.py)
+                    ▼  (run_pipeline.py → live_nav_fetch.py & etl_pipeline.py)
        [Pandas Cleaning & Validation]
    • Calendar reindex + NAV ffill() + is_ffilled flag
    • Amount > 0, KYC & transaction_type enum validation
@@ -48,7 +67,7 @@ An end-to-end **Mutual Fund Analytics Platform** built on publicly available Ind
 * **Languages & Libraries:** Python 3, Pandas, NumPy, SciPy, SQLAlchemy, Requests, Matplotlib, Seaborn, Plotly, ReportLab, python-pptx
 * **Database & Querying:** SQLite 3 (Star Schema DDL + 10 analytical SQL queries)
 * **BI & Reporting:** Microsoft Power BI Desktop (`.pbix`, DAX measures, custom JSON theme)
-* **Automation:** GitHub Actions weekday 8:00 PM IST cron workflow for `mfapi.in` NAV updates
+* **Automation:** Master `run_pipeline.py` orchestrator + GitHub Actions weekday 8:00 PM IST cron workflow for `mfapi.in` NAV updates
 
 ---
 
@@ -56,13 +75,13 @@ An end-to-end **Mutual Fund Analytics Platform** built on publicly available Ind
 
 | ID | Deliverable | File Location | Description |
 | :---: | :--- | :--- | :--- |
-| **D1** | ETL Pipeline | `scripts/etl_pipeline.py`, `scripts/live_nav_fetch.py` | Automated cleaning, holiday/weekend NAV forward-fill, live API fetch, SQLite loading |
+| **D1** | ETL Pipeline | `run_pipeline.py`, `scripts/etl_pipeline.py`, `scripts/live_nav_fetch.py` | Master pipeline orchestrator, automated cleaning, holiday/weekend NAV forward-fill, live API fetch, SQLite loading |
 | **D2** | Star Schema DB | `sql/schema.sql`, `sql/queries.sql`, `data_dictionary.md` | 11-table star schema with PK/FK checks (0 violations) & 10 analytical SQL queries (`*.db` gitignored) |
-| **D3** | EDA Notebook | `notebooks/03_eda_analysis.ipynb`, `reports/eda_charts/` | 17 charts (Plotly + Seaborn/Matplotlib) and 10 documented business findings |
+| **D3** | EDA & Prep Notebooks | `notebooks/01_data_ingestion.ipynb`, `02_data_cleaning.ipynb`, `03_eda_analysis.ipynb`, `reports/eda_charts/` | Data ingestion audit, cleaning verification, 17 EDA charts (Plotly + Seaborn/Matplotlib), and 10 documented findings |
 | **D4** | Performance Metrics | `notebooks/04_performance_analytics.ipynb`, `scripts/compute_metrics.py` | Trading-day CAGR (`252/n`), Sharpe, Sortino, OLS Alpha/Beta, Max DD, Scorecard (`fund_scorecard.csv`, `alpha_beta.csv`) |
 | **D5** | Power BI Dashboard | `dashboard/bluestock_mf.pbix`, `dashboard/Dashboard.pdf` | 4-page dashboard + hidden NAV drill-through page, slicers on every page, 4 PNG screenshots |
 | **D6** | Advanced Analytics | `notebooks/05_advanced_analytics.ipynb`, `scripts/recommender.py` | 95% Historical VaR/CVaR (`var_cvar_report.csv`), Rolling 90-Day Sharpe, Cohorts, SIP Continuity, Sector HHI, CLI Recommender |
-| **D7** | Report & Deck | `reports/Final_Report.pdf`, `reports/Presentation.pptx` | Executive PDF report and 12-slide presentation deck with embedded charts |
+| **D7** | Report & Deck | `reports/Final_Report.pdf`, `reports/Bluestock_MF_Presentation.pptx` | 16-page executive PDF report and 12-slide presentation deck with embedded charts and dashboard visuals |
 | **B1** | Scheduled Cron ETL | `.github/workflows/daily_nav_fetch.yml` | Automated weekday 8:00 PM IST (`14:30 UTC`) live NAV fetch via GitHub Actions |
 
 ---
@@ -91,47 +110,60 @@ An end-to-end **Mutual Fund Analytics Platform** built on publicly available Ind
 
 ---
 
+## How to Open the Power BI Dashboard
+
+1. Install [Microsoft Power BI Desktop](https://powerbi.microsoft.com/desktop/) (free; no sign-in required for local viewing).
+2. Open `dashboard/bluestock_mf.pbix` directly in Power BI Desktop.
+3. Navigate across all 4 tabs (`Industry Overview`, `Fund Performance`, `Investor Analytics`, `SIP & Market Trends`), test the interactive slicers on every page, and right-click any scheme row on Page 2 → **Drill through → Fund NAV Detail**.
+4. To refresh from regenerated CSVs, click **Home → Refresh** (or update source paths via **Transform data → Data source settings**).
+5. For quick viewing without Power BI Desktop, open `dashboard/Dashboard.pdf` or view the screenshots above.
+
+---
+
 ## Repository Structure
 
 ```text
 mf-analytics-platform/
 ├── .github/workflows/
-│   └── daily_nav_fetch.yml          
+│   └── daily_nav_fetch.yml             
 ├── data/
-│   ├── raw/                         
-│   ├── processed/                   
+│   ├── raw/                           
+│   ├── processed/               
 │   └── db/                          
 ├── notebooks/
+│   ├── 01_data_ingestion.ipynb        
+│   ├── 02_data_cleaning.ipynb          
 │   ├── 03_eda_analysis.ipynb        
 │   ├── 04_performance_analytics.ipynb 
-│   └── 05_advanced_analytics.ipynb  
+│   └── 05_advanced_analytics.ipynb    
 ├── scripts/
-│   ├── data_ingestion.py            
-│   ├── live_nav_fetch.py           
-│   ├── etl_pipeline.py             
-│   ├── compute_metrics.py        
-│   ├── recommender.py             
-│   ├── generate_report.py          
-│   └── generate_presentation.py    
+│   ├── data_ingestion.py             
+│   ├── live_nav_fetch.py              
+│   ├── etl_pipeline.py               
+│   ├── compute_metrics.py             
+│   ├── recommender.py                
+│   ├── generate_report.py             
+│   └── generate_presentation.py      
 ├── sql/
-│   ├── schema.sql                  
-│   └── queries.sql            
+│   ├── schema.sql                   
+│   └── queries.sql                   
 ├── dashboard/
-│   ├── bluestock_mf.pbix         
-│   ├── Dashboard.pdf               
-│   ├── bluestock_theme.json         
-│   └── page1..4_*.png             
+│   ├── bluestock_mf.pbix              
+│   ├── Dashboard.pdf                  
+│   ├── bluestock_theme.json           
+│   └── page1..4_*.png                  
 ├── reports/
-│   ├── Final_Report.pdf            
-│   ├── Presentation.pptx         
+│   ├── Final_Report.pdf          
+│   ├── Bluestock_MF_Presentation.pptx
 │   ├── fund_scorecard.csv          
-│   ├── alpha_beta.csv             
-│   ├── var_cvar_report.csv          
-│   ├── benchmark_comparison_3yr.png 
-│   ├── rolling_sharpe_chart.png     
+│   ├── alpha_beta.csv                 
+│   ├── var_cvar_report.csv           
+│   ├── benchmark_comparison_3yr.png    
+│   ├── rolling_sharpe_chart.png        
 │   ├── day1_data_quality_summary.txt
-│   └── eda_charts/               
-├── data_dictionary.md           
+│   └── eda_charts/                   
+├── run_pipeline.py                  
+├── data_dictionary.md                
 ├── requirements.txt
 └── README.md
 ```
@@ -140,32 +172,35 @@ mf-analytics-platform/
 
 ## Quick Start (Reproduce Locally)
 
-> **Note:** `*.db` files are intentionally excluded from version control via `.gitignore`. Running `etl_pipeline.py` rebuilds `data/db/bluestock_mf.db` cleanly from `sql/schema.sql` and `data/raw/`.
+> **Note:** `*.db` files are intentionally excluded from version control via `.gitignore`. Running `run_pipeline.py` (or `scripts/etl_pipeline.py`) rebuilds `data/db/bluestock_mf.db` cleanly from `sql/schema.sql` and `data/raw/`.
 
+### 1. Setup Environment
 ```powershell
-# 1. Clone the repository & create virtual environment
-git clone https://github.com/noshankjain/Bluestock-Fintech-Capstone-project-1.git
+git clone [https://github.com/noshankjain/Bluestock-Fintech-Capstone-project-1.git](https://github.com/noshankjain/Bluestock-Fintech-Capstone-project-1.git)
 cd Bluestock-Fintech-Capstone-project-1
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+```
 
-# 2. (Optional) Fetch latest live NAVs from mfapi.in
-python scripts/live_nav_fetch.py
+### 2. Run Complete End-to-End Pipeline (Recommended — 1 Command)
+```powershell
+# Runs live NAV fetch, ETL + SQLite build, metrics, recommender, 16-page PDF & 12-slide PPTX
+python run_pipeline.py
 
-# 3. Run ETL pipeline — cleans all 10 CSVs and builds data/db/bluestock_mf.db
-python scripts/etl_pipeline.py
+# Offline / fast mode (skips live mfapi.in API call)
+python run_pipeline.py --skip-live
+```
 
-# 4. Recompute trading-day performance, alpha/beta, scorecard & VaR CSVs
-python scripts/compute_metrics.py
-
-# 5. Run the CLI Fund Recommender (Low / Moderate / High)
-python scripts/recommender.py
-python scripts/recommender.py --risk Moderate
-
-# 6. Regenerate Executive PDF Report & 12-Slide Deck
-python scripts/generate_report.py
-python scripts/generate_presentation.py
+### 3. Run Individual Modules (Optional)
+```powershell
+python scripts/data_ingestion.py             
+python scripts/live_nav_fetch.py             
+python scripts/etl_pipeline.py              
+python scripts/compute_metrics.py            
+python scripts/recommender.py --risk High    
+python scripts/generate_report.py            
+python scripts/generate_presentation.py    
 ```
 
 ---

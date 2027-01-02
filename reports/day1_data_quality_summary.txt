@@ -14,7 +14,7 @@ Schemes absent from 09_portfolio_holdings.csv (all Debt funds):
   - 101208: ABSL Liquid Fund - Regular - Growth (Debt / Liquid)
 
 Key Anomalies Noted:
-1. Date columns across CSVs load as string (object) and must be parsed to datetime on Day 2.
+1. Date columns across CSVs load as string (object) and are parsed to ISO datetime during ETL.
 2. 04_monthly_sip_inflows.csv has 12 expected NaNs in yoy_growth_pct for 2022.
 3. 01_fund_master.csv uses both 'Index' and 'Index/ETF' for SEBI code EI01.
 4. 07_scheme_performance.csv uses 'category' and 'risk_grade' instead of 'sub_category' and 'risk_category'.

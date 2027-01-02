@@ -1,3 +1,5 @@
+"""Compute trading-day performance, Alpha/Beta, scorecard, and VaR/CVaR CSVs."""
+
 import logging
 import sqlite3
 from pathlib import Path
@@ -22,6 +24,7 @@ def trading_day_cagr(series: pd.Series, n_days: int) -> float:
 
 
 def compute_all_metrics() -> None:
+    """Calculate metrics for all 40 schemes and export scorecard, Alpha/Beta, and VaR CSVs."""
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(DB_PATH) as conn:
         dim_fund = pd.read_sql_query("SELECT * FROM dim_fund", conn)

@@ -1,3 +1,5 @@
+"""Risk-based mutual fund recommendation CLI backed by data/db/bluestock_mf.db."""
+
 import argparse
 import sqlite3
 from pathlib import Path
@@ -55,6 +57,7 @@ def recommend_funds(risk_appetite: str, top_n: int = 3, db_path: Path = DB_PATH)
 
 
 def print_recommendations(risk_appetite: str, top_n: int = 3) -> pd.DataFrame:
+    """Print and return a formatted table of top recommended funds for a risk profile."""
     recs = recommend_funds(risk_appetite, top_n=top_n)
     print(f"\n=== Top {top_n} Recommended Funds | Risk Appetite: {risk_appetite.title()} ===")
     print(recs.to_string(index=False))

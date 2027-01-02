@@ -1,3 +1,5 @@
+"""End-to-end ETL pipeline cleaning 10 AMFI CSVs and loading the SQLite Star Schema."""
+
 import logging
 from pathlib import Path
 import numpy as np
@@ -14,6 +16,7 @@ DB_PATH = BASE_DIR / "data" / "db" / "bluestock_mf.db"
 
 
 def clean_fund_master(df: pd.DataFrame) -> pd.DataFrame:
+    """Standardize dates, strip text fields, and deduplicate fund master records."""
     df = df.copy()
     df["launch_date"] = pd.to_datetime(df["launch_date"]).dt.strftime("%Y-%m-%d")
     for col in ["fund_house", "scheme_name", "category", "sub_category", "plan", "risk_category"]:
@@ -22,6 +25,7 @@ def clean_fund_master(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def clean_nav_history(df: pd.DataFrame) -> pd.DataFrame:
+    """Reindex daily NAV series across calendar dates and forward-fill weekends/holidays."""
     df = df.copy()
     df["date"] = pd.to_datetime(df["date"])
     df["nav"] = pd.to_numeric(df["nav"], errors="coerce")
@@ -48,6 +52,7 @@ def clean_nav_history(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def clean_aum(df: pd.DataFrame) -> pd.DataFrame:
+    """Normalize snapshot dates and deduplicate AMC-level AUM records."""
     df = df.copy()
     df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
     df["fund_house"] = df["fund_house"].astype(str).str.strip()
@@ -55,6 +60,7 @@ def clean_aum(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def clean_monthly_sip(df: pd.DataFrame) -> pd.DataFrame:
+    """Add first-of-month date keys and deduplicate monthly industry SIP inflows."""
     df = df.copy()
     df["month"] = df["month"].astype(str).str.strip()
     df["month_date"] = pd.to_datetime(df["month"] + "-01").dt.strftime("%Y-%m-%d")
@@ -62,6 +68,7 @@ def clean_monthly_sip(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def clean_category_inflows(df: pd.DataFrame) -> pd.DataFrame:
+    """Normalize month keys and deduplicate FY25 category net inflow records."""
     df = df.copy()
     df["month"] = df["month"].astype(str).str.strip()
     df["month_date"] = pd.to_datetime(df["month"] + "-01").dt.strftime("%Y-%m-%d")
@@ -70,6 +77,7 @@ def clean_category_inflows(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def clean_folio_count(df: pd.DataFrame) -> pd.DataFrame:
+    """Normalize month keys and deduplicate industry folio snapshot records."""
     df = df.copy()
     df["month"] = df["month"].astype(str).str.strip()
     df["month_date"] = pd.to_datetime(df["month"] + "-01").dt.strftime("%Y-%m-%d")
@@ -77,6 +85,7 @@ def clean_folio_count(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def clean_scheme_performance(df: pd.DataFrame) -> pd.DataFrame:
+    """Validate numeric performance metrics, expense ratio bounds, and anomaly flags."""
     df = df.copy()
     numeric_cols = [
         "return_1yr_pct", "return_3yr_pct", "return_5yr_pct", "benchmark_3yr_pct",
@@ -104,6 +113,7 @@ def clean_scheme_performance(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def clean_transactions(df: pd.DataFrame) -> pd.DataFrame:
+    """Standardize transaction types, KYC enums, and enforce positive INR amounts."""
     df = df.copy()
     df["transaction_date"] = pd.to_datetime(df["transaction_date"]).dt.strftime("%Y-%m-%d")
 
@@ -124,6 +134,7 @@ def clean_transactions(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def clean_portfolio_holdings(df: pd.DataFrame) -> pd.DataFrame:
+    """Normalize portfolio dates and deduplicate scheme-stock equity holdings."""
     df = df.copy()
     df["portfolio_date"] = pd.to_datetime(df["portfolio_date"]).dt.strftime("%Y-%m-%d")
     for col in ["stock_symbol", "stock_name", "sector"]:
@@ -132,6 +143,7 @@ def clean_portfolio_holdings(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def clean_benchmark_indices(df: pd.DataFrame) -> pd.DataFrame:
+    """Normalize dates, enforce positive close values, and deduplicate benchmark indices."""
     df = df.copy()
     df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
     df["index_name"] = df["index_name"].astype(str).str.strip()
@@ -141,6 +153,7 @@ def clean_benchmark_indices(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_dim_date(start="2022-01-01", end="2026-05-31") -> pd.DataFrame:
+    """Generate the calendar dimension table with Indian fiscal years and weekend flags."""
     dates = pd.date_range(start, end, freq="D")
     return pd.DataFrame({
         "date": dates.strftime("%Y-%m-%d"),
@@ -161,6 +174,7 @@ def build_dim_date(start="2022-01-01", end="2026-05-31") -> pd.DataFrame:
 
 
 def run_pipeline():
+    """Execute full CSV cleaning, SQLite schema creation, loading, and FK/row-count checks."""
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 

@@ -1,5 +1,10 @@
+"""Ingest raw AMFI CSV datasets, validate AMFI referential integrity, and write quality summary."""
+
+import logging
 from pathlib import Path
 import pandas as pd
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 RAW_DIR = BASE_DIR / "data" / "raw"
@@ -19,55 +24,58 @@ CSV_FILES = [
 ]
 
 
-def load_datasets():
-    datasets = {}
+def load_datasets() -> dict[str, pd.DataFrame]:
+    """Load all 10 raw CSV datasets and log row, column, null, and duplicate counts."""
+    datasets: dict[str, pd.DataFrame] = {}
     for filename in CSV_FILES:
         path = RAW_DIR / filename
+        if not path.exists():
+            raise FileNotFoundError(f"Raw dataset missing: {path}")
         df = pd.read_csv(path)
         datasets[filename] = df
-        print("=" * 70)
-        print(f"FILE: {filename}")
-        print(f"Shape: {df.shape}")
-        print("\nDtypes:")
-        print(df.dtypes)
-        print(f"\nNull values:\n{df.isna().sum()[df.isna().sum() > 0]}")
-        print(f"Duplicate rows: {df.duplicated().sum()}")
-        print("\nHead:")
-        print(df.head(3))
+        logging.info(
+            "Loaded %-30s | shape=%-12s | nulls=%d | duplicates=%d",
+            filename,
+            df.shape,
+            int(df.isna().sum().sum()),
+            int(df.duplicated().sum()),
+        )
     return datasets
 
 
-def explore_fund_master(fund_master):
-    print("\n" + "=" * 70)
-    print("FUND MASTER EXPLORATION")
-    print("=" * 70)
-    print("Unique Fund Houses:", sorted(fund_master["fund_house"].unique().tolist()))
-    print("Categories:", fund_master["category"].value_counts().to_dict())
-    print("Sub-Categories:", fund_master["sub_category"].value_counts().to_dict())
-    print("Risk Categories:", fund_master["risk_category"].value_counts().to_dict())
-    print("Plans:", fund_master["plan"].value_counts().to_dict())
-    print("SEBI Category Codes:", fund_master["sebi_category_code"].value_counts().to_dict())
-
+def explore_fund_master(fund_master: pd.DataFrame) -> dict[str, object]:
+    """Summarize scheme counts, fund houses, categories, and AMFI code ranges."""
     code_lengths = fund_master["amfi_code"].astype(str).str.len().unique().tolist()
-    print(
-        f"AMFI Code Range: {fund_master['amfi_code'].min()} to "
-        f"{fund_master['amfi_code'].max()} | Digit Lengths: {code_lengths}"
+    profile = {
+        "fund_houses": sorted(fund_master["fund_house"].unique().tolist()),
+        "categories": fund_master["category"].value_counts().to_dict(),
+        "sub_categories": fund_master["sub_category"].value_counts().to_dict(),
+        "risk_categories": fund_master["risk_category"].value_counts().to_dict(),
+        "plans": fund_master["plan"].value_counts().to_dict(),
+        "amfi_code_min": int(fund_master["amfi_code"].min()),
+        "amfi_code_max": int(fund_master["amfi_code"].max()),
+        "digit_lengths": code_lengths,
+    }
+    logging.info(
+        "Fund master audited: %d schemes across %d AMCs | AMFI range %d-%d (lengths=%s)",
+        len(fund_master),
+        len(profile["fund_houses"]),
+        profile["amfi_code_min"],
+        profile["amfi_code_max"],
+        code_lengths,
     )
+    return profile
 
 
-def validate_amfi_codes(datasets):
+def validate_amfi_codes(datasets: dict[str, pd.DataFrame]) -> Path:
+    """Validate AMFI scheme code coverage across tables and write the quality summary report."""
     fm = datasets["01_fund_master.csv"]
-    nav = datasets["02_nav_history.csv"]
-    perf = datasets["07_scheme_performance.csv"]
-    tx = datasets["08_investor_transactions.csv"]
-    hold = datasets["09_portfolio_holdings.csv"]
-
     fm_codes = set(fm["amfi_code"])
     checks = {
-        "02_nav_history.csv": set(nav["amfi_code"]),
-        "07_scheme_performance.csv": set(perf["amfi_code"]),
-        "08_investor_transactions.csv": set(tx["amfi_code"]),
-        "09_portfolio_holdings.csv": set(hold["amfi_code"]),
+        "02_nav_history.csv": set(datasets["02_nav_history.csv"]["amfi_code"]),
+        "07_scheme_performance.csv": set(datasets["07_scheme_performance.csv"]["amfi_code"]),
+        "08_investor_transactions.csv": set(datasets["08_investor_transactions.csv"]["amfi_code"]),
+        "09_portfolio_holdings.csv": set(datasets["09_portfolio_holdings.csv"]["amfi_code"]),
     }
 
     lines = ["DAY 1 DATA QUALITY & AMFI VALIDATION SUMMARY", "=" * 50]
@@ -87,7 +95,7 @@ def validate_amfi_codes(datasets):
 
     lines.extend([
         "\nKey Anomalies Noted:",
-        "1. Date columns across CSVs load as string (object) and must be parsed to datetime on Day 2.",
+        "1. Date columns across CSVs load as string (object) and are parsed to ISO datetime during ETL.",
         "2. 04_monthly_sip_inflows.csv has 12 expected NaNs in yoy_growth_pct for 2022.",
         "3. 01_fund_master.csv uses both 'Index' and 'Index/ETF' for SEBI code EI01.",
         "4. 07_scheme_performance.csv uses 'category' and 'risk_grade' instead of 'sub_category' and 'risk_category'.",
@@ -97,12 +105,17 @@ def validate_amfi_codes(datasets):
     ])
 
     summary = "\n".join(lines)
-    print("\n" + summary)
     REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
     REPORT_PATH.write_text(summary, encoding="utf-8")
+    logging.info("Data quality summary written to %s", REPORT_PATH)
+    return REPORT_PATH
 
 
 if __name__ == "__main__":
-    all_dfs = load_datasets()
-    explore_fund_master(all_dfs["01_fund_master.csv"])
-    validate_amfi_codes(all_dfs)
+    try:
+        all_dfs = load_datasets()
+        explore_fund_master(all_dfs["01_fund_master.csv"])
+        validate_amfi_codes(all_dfs)
+    except Exception as exc:
+        logging.exception("Data ingestion audit failed: %s", exc)
+        raise

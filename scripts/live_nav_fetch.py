@@ -1,7 +1,12 @@
-from pathlib import Path
+"""Fetch live historical NAV data from the mfapi.in REST API for flagship schemes."""
+
+import logging
 import time
-import requests
+from pathlib import Path
 import pandas as pd
+import requests
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 RAW_DIR = BASE_DIR / "data" / "raw" / "live_nav"
@@ -18,7 +23,8 @@ KEY_SCHEMES = {
 }
 
 
-def fetch_scheme_nav(amfi_code):
+def fetch_scheme_nav(amfi_code: int) -> pd.DataFrame:
+    """Download and normalize daily NAV history for a single AMFI scheme code."""
     url = BASE_URL.format(code=amfi_code)
     response = requests.get(url, timeout=20)
     response.raise_for_status()
@@ -34,18 +40,25 @@ def fetch_scheme_nav(amfi_code):
     df["scheme_category"] = meta.get("scheme_category", "")
     df["nav"] = pd.to_numeric(df["nav"], errors="coerce")
     df["date"] = pd.to_datetime(df["date"], format="%d-%m-%Y", errors="coerce")
-    df = df.sort_values("date").reset_index(drop=True)
+    df = df.dropna(subset=["date", "nav"]).sort_values("date").reset_index(drop=True)
     return df[["amfi_code", "fund_house", "scheme_name", "scheme_category", "date", "nav"]]
 
 
-def main():
+def main() -> None:
+    """Fetch live NAV CSVs for primary and key schemes and export a combined dataset."""
     RAW_DIR.mkdir(parents=True, exist_ok=True)
 
     for code, slug in PRIMARY_SCHEME.items():
         df = fetch_scheme_nav(code)
         out_path = RAW_DIR / f"live_nav_{code}_{slug}.csv"
         df.to_csv(out_path, index=False)
-        print(f"Saved {out_path} | rows={len(df)} | latest={df['date'].max().date()} | nav={df['nav'].iloc[-1]}")
+        logging.info(
+            "Saved %s | rows=%d | latest=%s | nav=%.4f",
+            out_path.name,
+            len(df),
+            df["date"].max().date(),
+            df["nav"].iloc[-1],
+        )
 
     combined = []
     for code, slug in KEY_SCHEMES.items():
@@ -53,14 +66,24 @@ def main():
         out_path = RAW_DIR / f"live_nav_{code}_{slug}.csv"
         df.to_csv(out_path, index=False)
         combined.append(df)
-        print(f"Saved {out_path} | rows={len(df)} | latest={df['date'].max().date()} | nav={df['nav'].iloc[-1]}")
+        logging.info(
+            "Saved %s | rows=%d | latest=%s | nav=%.4f",
+            out_path.name,
+            len(df),
+            df["date"].max().date(),
+            df["nav"].iloc[-1],
+        )
         time.sleep(0.5)
 
     combined_df = pd.concat(combined, ignore_index=True)
     combined_path = RAW_DIR / "live_nav_5_key_schemes.csv"
     combined_df.to_csv(combined_path, index=False)
-    print(f"Saved combined file {combined_path} | total rows={len(combined_df)}")
+    logging.info("Saved combined file %s | total rows=%d", combined_path.name, len(combined_df))
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        logging.exception("Live NAV fetch failed: %s", exc)
+        raise
